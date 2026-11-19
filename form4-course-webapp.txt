@@ -24,6 +24,12 @@ const ADMIN_EMAILS = ['doctormikeharrington@gmail.com', 'jbolton@hsc.mb.ca'];
 const NOTIFY_ADMINS_ON_FAIL = true;            // notify admins of failed attempts as well as passes
 const PASS_MARK = 4;                           // out of 5
 const COURSE_TITLE = 'Physician Assistant/Clinical Assistant Form 4 Certification Course';
+// Courses served by this one web app. The page sends course: 'np' for the NP course;
+// anything else is treated as the original PA/CA course.
+const COURSES = {
+  pa: { title: COURSE_TITLE, roles: ['Physician Assistant', 'Clinical Assistant'] },
+  np: { title: 'Form 4 Training Module', roles: ['Nurse Practitioner'] }
+};
 const SIGNATORY = 'Dr. Ogo Chukwujama';
 const SIGNATORY_TITLE = 'Chief Provincial Psychiatrist, Manitoba';
 // Signature image (black ink, transparent PNG), shown above the signatory line.
@@ -45,8 +51,10 @@ function doPost(e) {
       first: clean_(d.first, 60), last: clean_(d.last, 60), role: clean_(d.role, 40),
       email: clean_(d.email, 120).toLowerCase()
     };
+    const course = COURSES[d.course] ? d.course : 'pa';
+    L.title = COURSES[course].title;
     if (!L.first || !L.last) return json_({ ok: false, error: 'missing name' });
-    if (['Physician Assistant', 'Clinical Assistant'].indexOf(L.role) < 0) return json_({ ok: false, error: 'invalid role' });
+    if (COURSES[course].roles.indexOf(L.role) < 0) return json_({ ok: false, error: 'invalid role' });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(L.email)) return json_({ ok: false, error: 'invalid email' });
 
     const answers = d.answers || {};
@@ -84,12 +92,12 @@ function sendLearnerEmail_(L, score, total, passed, certId, when) {
     const pdf = certificatePdf_(L, score, total, certId, when);
     MailApp.sendEmail({
       to: L.email,
-      subject: 'Certificate — ' + COURSE_TITLE,
+      subject: 'Certificate — ' + (L.title || COURSE_TITLE),
       name: 'PVCS — Provincial Virtual Crisis Service',
       replyTo: ADMIN_EMAILS[0],
       htmlBody:
         '<p>Dear ' + esc_(L.first) + ',</p>' +
-        '<p>Congratulations — you passed the <strong>' + COURSE_TITLE + '</strong> on ' + dateStr +
+        '<p>Congratulations — you passed the <strong>' + (L.title || COURSE_TITLE) + '</strong> on ' + dateStr +
         ' with a score of <strong>' + score + '/' + total + '</strong>.</p>' +
         '<p>Your certificate is attached (Certificate ID ' + certId + '). Please keep it for your records.</p>' +
         '<p>Provincial Virtual Crisis Service</p>' + certificateHtml_(L, score, total, certId, when, 'cid:sig'),
@@ -99,12 +107,12 @@ function sendLearnerEmail_(L, score, total, passed, certId, when) {
   } else {
     MailApp.sendEmail({
       to: L.email,
-      subject: 'Result — ' + COURSE_TITLE,
+      subject: 'Result — ' + (L.title || COURSE_TITLE),
       name: 'PVCS — Provincial Virtual Crisis Service',
       replyTo: ADMIN_EMAILS[0],
       htmlBody:
         '<p>Dear ' + esc_(L.first) + ',</p>' +
-        '<p>Thank you for completing the <strong>' + COURSE_TITLE + '</strong> test on ' + dateStr +
+        '<p>Thank you for completing the <strong>' + (L.title || COURSE_TITLE) + '</strong> test on ' + dateStr +
         '. Your score was <strong>' + score + '/' + total + '</strong>; a score of ' + PASS_MARK + '/' + total +
         ' is needed to pass.</p><p>Please review the course material and take the test again.</p>' +
         '<p>Provincial Virtual Crisis Service</p>'
@@ -119,7 +127,7 @@ function sendAdminEmail_(L, score, total, passed, certId, when) {
     subject: (passed ? 'Passed: ' : 'Not passed: ') + name + ' (' + L.role + ') — Form 4 Certification Course',
     htmlBody:
       '<p><strong>' + esc_(name) + '</strong> has ' + (passed ? 'successfully completed' : 'attempted') +
-      ' the ' + COURSE_TITLE + '.</p>' +
+      ' the ' + (L.title || COURSE_TITLE) + '.</p>' +
       '<table cellpadding="4" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px">' +
       row_('Role', L.role) + row_('Email', L.email) +
       row_('Score', score + '/' + total + (passed ? ' — PASS' : ' — not passed')) +
@@ -143,10 +151,10 @@ function certificateHtml_(L, score, total, certId, when, sigSrc) {
     '<div style="max-width:640px;margin:24px auto;border:10px solid #1f3a5f;background:#fffdf7;font-family:Georgia,\'Times New Roman\',serif;color:#1a202c">' +
     '<div style="margin:8px;border:2px solid #c9a227;padding:36px 34px 28px;text-align:center">' +
     '<div style="font-size:30px;color:#1f3a5f;margin:0 0 4px">Certificate of Completion</div>' +
-    '<div style="font-style:italic;color:#4a5568;margin-bottom:22px">' + COURSE_TITLE + '</div>' +
+    '<div style="font-style:italic;color:#4a5568;margin-bottom:22px">' + (L.title || COURSE_TITLE) + '</div>' +
     '<div style="font-size:15px">This certifies that</div>' +
     '<div style="font-size:28px;font-weight:bold;margin:10px auto 12px;padding-bottom:6px;border-bottom:1px solid #c9a227;display:inline-block">' + esc_(L.first + ' ' + L.last) + '</div>' +
-    '<div style="font-size:15px;line-height:1.55;margin:0 auto 26px;max-width:500px">' + esc_(L.role) + ', has successfully completed the ' + COURSE_TITLE + ' on <em>The Mental Health Act</em> of Manitoba and Form 4 &mdash; Application for Involuntary Psychiatric Assessment, with a score of ' + score + '/' + total + '.</div>' +
+    '<div style="font-size:15px;line-height:1.55;margin:0 auto 26px;max-width:500px">' + esc_(L.role) + ', has successfully completed the ' + (L.title || COURSE_TITLE) + ' on <em>The Mental Health Act</em> of Manitoba and Form 4 &mdash; Application for Involuntary Psychiatric Assessment, with a score of ' + score + '/' + total + '.</div>' +
     '<table width="100%" style="font-family:Arial,sans-serif;font-size:11px;color:#4a5568;margin-top:18px"><tr>' +
     '<td style="text-align:left;vertical-align:bottom"><div style="width:300px;height:56px;text-align:left"><img src="' + sig + '" alt="Signature" height="52" style="height:52px;margin:0 0 2px 10px"></div><div style="border-top:1px solid #4a5568;padding-top:6px;width:300px">' + SIGNATORY + '<br>' + SIGNATORY_TITLE + '</div></td>' +
     '<td style="text-align:right;vertical-align:bottom">Date: ' + dateStr + '<br>Certificate ID: ' + certId + '</td>' +

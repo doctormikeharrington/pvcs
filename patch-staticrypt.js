@@ -61,6 +61,15 @@ function patchFile(path) {
     changed = true;
   }
 
+  // Same for the NP Form 4 course (its own keys, so both courses can stay logged in).
+  const isNpCourse = /(^|\/)form4course-np[\\/]index\.html$/.test(path);
+  if (isNpCourse && html.indexOf("staticrypt_form4coursenp_passphrase") === -1) {
+    html = html
+      .replace(/"staticrypt_passphrase"/g, '"staticrypt_form4coursenp_passphrase"')
+      .replace(/"staticrypt_expiration"/g, '"staticrypt_form4coursenp_expiration"');
+    changed = true;
+  }
+
   // --- Fix 2a: read a saved login from sessionStorage as a fallback ---------
   const readNeedle =
     "const hashedPassword = localStorage.getItem(rememberPassphraseKey);";
