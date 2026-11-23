@@ -28,7 +28,7 @@ const COURSE_TITLE = 'Physician Assistant/Clinical Assistant Form 4 Certificatio
 // anything else is treated as the original PA/CA course.
 const COURSES = {
   pa: { title: COURSE_TITLE, roles: ['Physician Assistant', 'Clinical Assistant'] },
-  np: { title: 'Form 4 Training Module', roles: ['Nurse Practitioner'] }
+  np: { title: 'Mental Health Act (MHA) Form 4 Training Module', roles: ['Nurse Practitioner'] }
 };
 const SIGNATORY = 'Dr. Ogo Chukwujama';
 const SIGNATORY_TITLE = 'Chief Provincial Psychiatrist, Manitoba';

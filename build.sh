@@ -121,7 +121,7 @@ STATICRYPT_PASSWORD='npform4' npx staticrypt source/form4course-np/index.html \
   --remember 30 \
   --short \
   --template login-template.html \
-  --template-title "PVCS — Form 4 Training Module" \
+  --template-title "PVCS — MHA Form 4 Training Module" \
   --template-instructions "For authorized course writers only. Please enter the course password." \
   --template-button "Enter" \
   --template-placeholder "Course password" \
