@@ -50,6 +50,16 @@ var JF_PAY_PERIODS = [
 // Fill after Step 1 is assigned (days still at one PA), then run refreshStep2Options().
 var STEP2_DAY_SHIFTS = [];
 
+/* APPROVED SCHEDULE CHANGES — apply when assigning Step 1 and building STEP2_DAY_SHIFTS
+ * (approved by Mike 2026-11-28, after the Step 1 open-day list/PDF went out on Nov 20):
+ *  - Sat Jan 16: Alana Ramnauth VACATION. Day now has NO PA scheduled -> 2 PAs needed.
+ *      Do not assign Alana. If Step 1 doesn't fill both slots, list the day in Step 2 as
+ *      'Sat Jan 16 — Day (0800–1800) — no PA scheduled' (up to two people).
+ *  - Sat Jan 30: Alana works 0800–1600 only (shorter shift). She still counts as one PA
+ *      (like Lindsey 8–4); the second PA must work the full 0800–1800 so 1600–1800 is covered.
+ *      Day stays open for 1 more PA; if unfilled in Step 1, list it in Step 2 as usual.
+ */
+
 function jfEvenings_() {
   var D = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], M = ['Jan','Feb','Mar'];
   var out = [], d = new Date(2027, 0, 1), end = new Date(2027, 1, 28);
