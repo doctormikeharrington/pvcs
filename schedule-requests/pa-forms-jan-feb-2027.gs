@@ -48,7 +48,34 @@ var JF_PAY_PERIODS = [
 ];
 
 // Fill after Step 1 is assigned (days still at one PA), then run refreshStep2Options().
-var STEP2_DAY_SHIFTS = [];
+var STEP2_DAY_SHIFTS = [
+  'Sat Jan 2 — Day (0800–1800) — no PA scheduled',
+  'Sun Jan 3 — Day (0800–1800) — no PA scheduled',
+  'Sat Jan 9 — Day (0800–1800)',
+  'Sun Jan 10 — Day (0800–1800) — no PA scheduled',
+  'Tue Jan 12 — Day (0800–1800)',
+  'Sat Jan 16 — Day (0800–1800) — no PA scheduled',
+  'Sun Jan 17 — Day (0800–1800)',
+  'Sat Jan 23 — Day (0800–1800)',
+  'Sun Jan 24 — Day (0800–1800)',
+  'Tue Jan 26 — Day (0800–1800)',
+  'Sat Jan 30 — Day (0800–1800)',
+  'Sun Jan 31 — Day (0800–1800)',
+  'Tue Feb 2 — Day (0800–1800)',
+  'Wed Feb 3 — Day (0800–1800)',
+  'Sat Feb 6 — Day (0800–1800)',
+  'Sun Feb 7 — Day (0800–1800)',
+  'Fri Feb 12 — Day (0800–1800)',
+  'Sat Feb 13 — Day (0800–1800) — no PA scheduled',
+  'Sun Feb 14 — Day (0800–1800)',
+  'Mon Feb 15 — Day (0800–1800)',
+  'Sat Feb 20 — Day (0800–1800) — no PA scheduled',
+  'Sun Feb 21 — Day (0800–1800) — no PA scheduled',
+  'Sat Feb 27 — Day (0800–1800)',
+  'Sun Feb 28 — Day (0800–1800) — no PA scheduled'
+]; // 24 days (8 with no PA) — set 2026-12-05 after Step 1:
+// only Alana responded (max 13) and was given all 13 days she ticked:
+// Jan 11, 18, 19, 20, 27, 28; Feb 4, 5, 10, 11, 18, 19, 27 (Feb 27 still needs a second PA).
 
 /* APPROVED SCHEDULE CHANGES — apply when assigning Step 1 and building STEP2_DAY_SHIFTS
  * (approved by Mike 2026-11-28, after the Step 1 open-day list/PDF went out on Nov 20):
@@ -146,7 +173,7 @@ function createJF_Step2_() {
 }
 
 /** After Step 1: fill STEP2_DAY_SHIFTS + STEP2_FORM_ID, then run. Overwrites options. */
-var STEP2_FORM_ID = '';
+var STEP2_FORM_ID = '1cHN2qAk45_F3_M5NeDiOnrMlzLzdeVYkdsQtdTHUa68';
 function refreshStep2Options() {
   var form = FormApp.openById(STEP2_FORM_ID);
   var shifts = jfEvenings_().concat(STEP2_DAY_SHIFTS);
