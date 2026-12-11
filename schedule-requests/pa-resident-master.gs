@@ -461,3 +461,49 @@ function exportWebsite() {
   f.setContent(s);
   Logger.log('website calendar written (' + Object.keys(months).length + ' months)');
 }
+
+
+/* ---------- psychiatrist-evening sync (added 2026-12-11) ---------- */
+/** PAs are only offered evenings that have a psychiatrist. Every hour, for Jan 1 – Feb 28 2027 only,
+ *  any evening that now has a psychiatrist but no PA row in the master sheet gets an OPEN PA evening
+ *  slot (round Jan–Feb 2027, so it follows that round's Windows), and Dr. Harrington gets an email.
+ *  March onward is left for the next PA scheduling round. */
+const PSYCH_SHEETS = ['1uEBiITeaXz70Dfz8Pl6CpR4k0pTmyjmwdh7u1SwhKo0', '17BQkQ4i9ZM_h59QViGYeNZV7CC34wLHC9FZuIflliKQ'];
+const SYNC_FROM = '2027-01-01', SYNC_TO = '2027-02-28', SYNC_ROUND = 'Jan–Feb 2027';
+
+function installPsychSync() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'syncPsychEvenings') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('syncPsychEvenings').timeBased().everyHours(1).create();
+  syncPsychEvenings();
+}
+
+function syncPsychEvenings() {
+  const covered = {};
+  PSYCH_SHEETS.forEach(function (id) {
+    const v = SpreadsheetApp.openById(id).getSheetByName('Schedule').getDataRange().getValues();
+    for (let i = 1; i < v.length; i++) {
+      const d = v[i][0] instanceof Date ? iso_(v[i][0]) : String(v[i][0]).trim();
+      if (d < SYNC_FROM || d > SYNC_TO || String(v[i][1]).trim() !== 'Evening') continue;
+      const st = String(v[i][3]).trim().toUpperCase(), who = String(v[i][2]).trim();
+      if (st !== 'OPEN' && who && who.toUpperCase() !== 'OPEN') covered[d] = who;
+    }
+  });
+  const sh = shifts_(); const data = sh.getDataRange().getValues();
+  const hasEve = {}; data.slice(1).forEach(function (r) { if (r[C.SHIFT] === 'Evening') hasEve[r[C.DATE]] = true; });
+  let maxId = 0; data.slice(1).forEach(function (r) { maxId = Math.max(maxId, Number(r[C.ID]) || 0); });
+  const added = [];
+  Object.keys(covered).sort().forEach(function (d) {
+    if (hasEve[d]) return;
+    const dt = parseISO_(d);
+    sh.appendRow([String(++maxId), d, 'Evening', label_(dt, 'Evening'), SYNC_ROUND, 'OPEN', '', '', '', '', '', 'psychiatrist now scheduled']);
+    added.push(label_(dt, 'Evening') + ' (psychiatrist: ' + covered[d] + ')');
+  });
+  if (added.length) {
+    try {
+      MailApp.sendEmail({ to: ADMIN_EMAIL, subject: 'PVCS: ' + added.length + ' PA evening(s) added to the open-shift page',
+        body: 'A psychiatrist is now scheduled on these evenings, so a PA evening slot has been added to the open-shift page:\n\n' +
+              added.join('\n') + '\n\n' + CLAIM_URL + '\n\nThe website calendar updates the next time exportWebsite runs.' });
+    } catch (err) {}
+  }
+  Logger.log('psych sync: added ' + added.length);
+}
