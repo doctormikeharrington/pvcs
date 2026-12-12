@@ -507,3 +507,123 @@ function syncPsychEvenings() {
   }
   Logger.log('psych sync: added ' + added.length);
 }
+
+/* ---------- resident request round (no seniority) ----------
+ * installResidentFormTrigger()  – run once; builds the form automatically at 00:05 Mon Dec 14
+ *                                 (after the PA window closes) and emails Mike the links.
+ * createResidentRequestForm()   – builds the form now from the OPEN, non-PA-only rows of RES_ROUND.
+ * assignResidents()             – after the deadline: even distribution, no seniority,
+ *                                 never over a stated max, only ticked shifts, spread out,
+ *                                 no day + evening on the same date. Writes "Report — Residents <round>".
+ */
+const RES_ROUND = 'Jan–Feb 2027';
+const RES_DEADLINE_TEXT = '12:00 noon, Wednesday, December 16, 2026';
+function resHours_(shift) { return shift === 'Day' ? '(0800–1700)' : '(1700–2200)'; }
+function resLabel_(iso, shift) { return Utilities.formatDate(parseISO_(iso), TZ, 'EEE MMM d') + ' — ' + shift + ' ' + resHours_(shift); }
+function residentOpen_() {
+  const data = shifts_().getDataRange().getValues(); const out = [];
+  for (let i = 1; i < data.length; i++) {
+    const r = data[i];
+    if (r[C.ROUND] === RES_ROUND && r[C.STATUS] === 'OPEN' && r[C.PAONLY] !== 'Y') out.push({ row: i, date: String(r[C.DATE]), shift: r[C.SHIFT] });
+  }
+  out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.shift < b.shift ? -1 : 1); });
+  return out;
+}
+function installResidentFormTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'createResidentRequestForm') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('createResidentRequestForm').timeBased().at(Utilities.parseDate('2026-12-14 00:05', TZ, 'yyyy-MM-dd HH:mm')).create();
+  Logger.log('resident form will be built at 00:05 Mon Dec 14');
+}
+function createResidentRequestForm() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('RES_FORM_ID')) { Logger.log('form already exists: ' + props.getProperty('RES_FORM_URL')); return; }
+  const open = residentOpen_();
+  const uniq = function (shift) { const seen = {}; return open.filter(function (s) { return s.shift === shift; })
+      .map(function (s) { const n = open.filter(function (q) { return q.date === s.date && q.shift === shift; }).length;
+        return resLabel_(s.date, shift) + (n > 1 ? ' (' + n + ' spots)' : ''); })
+      .filter(function (l) { if (seen[l]) return false; seen[l] = 1; return true; }); };
+  const ev = uniq('Evening'), dy = uniq('Day');
+  const form = FormApp.create('Resident Moonlighting Shifts — January & February 2027');
+  form.setDescription(
+    'For residents wishing to pick up moonlighting shifts at PVCS in January–February 2027.\n\n' +
+    'DEADLINE: ' + RES_DEADLINE_TEXT + '.\n\n' +
+    'How assignment works: after the deadline, shifts are distributed as evenly as possible among everyone who ' +
+    'responds (no seniority), never exceeding your stated maximum, with your shifts spaced out across the period. ' +
+    'You will only be assigned shifts you tick, and never a day and an evening on the same date.\n\n' +
+    'You will be emailed a copy of your answers with a link to change them any time before the deadline.');
+  try { form.setEmailCollectionType(FormApp.EmailCollectionType.RESPONDER_INPUT); } catch (e) { form.setCollectEmail(true); }
+  form.setAllowResponseEdits(true);
+  form.setLimitOneResponsePerUser(false);
+  form.addTextItem().setTitle('Your name').setRequired(true);
+  const total = open.length;
+  form.addTextItem().setTitle('Maximum number of moonlighting shifts you want this period').setRequired(true)
+    .setValidation(FormApp.createTextValidation().requireNumberBetween(1, total).setHelpText('Enter a whole number from 1 to ' + total + '.').build());
+  if (ev.length) form.addCheckboxItem().setTitle('Evening shifts you are willing to work').setChoiceValues(ev).setRequired(false);
+  if (dy.length) form.addCheckboxItem().setTitle('Day shifts you are willing to work').setChoiceValues(dy).setRequired(false);
+  const ss = SpreadsheetApp.create('Resident Moonlighting Shifts — Jan-Feb 2027 (Responses)');
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+  props.setProperties({ RES_FORM_ID: form.getId(), RES_FORM_URL: form.getPublishedUrl(), RES_RESP_ID: ss.getId() });
+  const body = 'The resident request form for ' + RES_ROUND + ' is ready.\n\n' +
+    'LIVE link (put this in the resident email):\n' + form.getPublishedUrl() + '\n\n' +
+    'Edit link (you):\n' + form.getEditUrl() + '\n\nResponses sheet:\n' + ss.getUrl() + '\n\n' +
+    total + ' shifts offered:\n\nEvenings (1700–2200):\n' + (ev.join('\n') || 'none') + '\n\nDays (0800–1700):\n' + (dy.join('\n') || 'none') + '\n\n' +
+    'One setting has no script method — set it by hand once:\nSettings > Responses > Send responders a copy of their response > Always.';
+  MailApp.sendEmail({ to: ADMIN_EMAIL, subject: 'PVCS resident request form ready — ' + RES_ROUND, body: body });
+  Logger.log(body);
+}
+function assignResidents() {
+  const props = PropertiesService.getScriptProperties();
+  const resp = SpreadsheetApp.openById(props.getProperty('RES_RESP_ID')).getSheets()[0].getDataRange().getValues();
+  const hdr = resp[0].map(String); const col = function (s) { return hdr.findIndex(function (h) { return h.indexOf(s) === 0; }); };
+  const iName = col('Your name'), iMax = col('Maximum number'), iEv = col('Evening shifts'), iDy = col('Day shifts'), iMail = col('Email');
+  const keyOf = function (lbl) { const p = parseLabel_(String(lbl), null); return p ? p.date + '|' + p.shift : null; };
+  // latest response per email wins
+  const byPerson = {};
+  for (let i = 1; i < resp.length; i++) {
+    const nm = String(resp[i][iName] || '').trim(); if (!nm) continue;
+    const id = String((iMail >= 0 && resp[i][iMail]) || nm).toLowerCase();
+    const ticks = [iEv, iDy].filter(function (j) { return j >= 0; })
+      .map(function (j) { return String(resp[i][j] || '').split(/,\s*(?=[A-Z][a-z]{2} [A-Z][a-z]{2} \d)/); })
+      .reduce(function (a, b) { return a.concat(b); }, []).map(keyOf).filter(Boolean);
+    byPerson[id] = { name: nm, email: iMail >= 0 ? resp[i][iMail] : '', max: Number(resp[i][iMax]) || 0, want: ticks, got: [] };
+  }
+  const people = Object.keys(byPerson).map(function (k) { return byPerson[k]; });
+  const sh = shifts_(); const slots = {};
+  residentOpen_().forEach(function (s) { const k = s.date + '|' + s.shift; (slots[k] = slots[k] || []).push(s.row); });
+  const demand = {}; people.forEach(function (p) { p.want.forEach(function (k) { demand[k] = (demand[k] || 0) + 1; }); });
+  const dayN = function (k) { return Math.round(parseISO_(k.split('|')[0]).getTime() / 864e5); };
+  const options = function (p) {
+    return p.want.filter(function (k) {
+      if (!slots[k] || !slots[k].length || p.got.indexOf(k) >= 0) return false;
+      return !p.got.some(function (g) { return g.split('|')[0] === k.split('|')[0]; });
+    });
+  };
+  while (true) {
+    const live = people.filter(function (p) { return p.got.length < p.max && options(p).length; });
+    if (!live.length) break;
+    live.sort(function (a, b) { return a.got.length - b.got.length || options(a).length - options(b).length; });
+    const p = live[0];
+    const best = options(p).map(function (k) {
+      const gap = p.got.length ? Math.min.apply(null, p.got.map(function (g) { return Math.abs(dayN(g) - dayN(k)); })) : 999;
+      return { k: k, gap: gap, d: demand[k] || 0 };
+    }).sort(function (a, b) { return b.gap - a.gap || a.d - b.d || (a.k < b.k ? -1 : 1); })[0];
+    const row = slots[best.k].shift();
+    sh.getRange(row + 1, C.STATUS + 1, 1, 3).setValues([['ASSIGNED', p.name, p.email]]);
+    p.got.push(best.k);
+    addResident_(p.name, p.email);
+  }
+  const ss = master_(); const tab = ('Report — Residents ' + RES_ROUND).slice(0, 90);
+  const old = ss.getSheetByName(tab); if (old) ss.deleteSheet(old);
+  const rep = ss.insertSheet(tab);
+  const out = [['Resident', 'Email', 'Given', 'Max wanted', 'Shifts ticked', 'Shifts']];
+  people.forEach(function (p) {
+    out.push([p.name, p.email, p.got.length, p.max, p.want.length,
+      p.got.sort().map(function (k) { const s = k.split('|'); return resLabel_(s[0], s[1]); }).join('; ')]);
+  });
+  const left = Object.keys(slots).filter(function (k) { return slots[k].length; }).sort()
+    .map(function (k) { const s = k.split('|'); return resLabel_(s[0], s[1]) + (slots[k].length > 1 ? ' ×' + slots[k].length : ''); });
+  out.push(['', '', '', '', '', '']); out.push(['Still open', '', left.length, '', '', left.join('; ')]);
+  rep.getRange(1, 1, out.length, 6).setValues(out); rep.getRange(1, 1, 1, 6).setFontWeight('bold');
+  try { FormApp.openById(props.getProperty('RES_FORM_ID')).setAcceptingResponses(false); } catch (e) {}
+  Logger.log('residents assigned; report tab ' + tab);
+}
