@@ -517,7 +517,7 @@ function syncPsychEvenings() {
  *                                 no day + evening on the same date. Writes "Report — Residents <round>".
  */
 const RES_ROUND = 'Jan–Feb 2027';
-const RES_DEADLINE_TEXT = '12:00 noon, Wednesday, December 16, 2026';
+const RES_DEADLINE_TEXT = '7:00 p.m., Wednesday, December 16, 2026';
 function resHours_(shift) { return shift === 'Day' ? '(0800–1700)' : '(1700–2200)'; }
 function resLabel_(iso, shift) { return Utilities.formatDate(parseISO_(iso), TZ, 'EEE MMM d') + ' — ' + shift + ' ' + resHours_(shift); }
 function residentOpen_() {
@@ -626,4 +626,10 @@ function assignResidents() {
   rep.getRange(1, 1, out.length, 6).setValues(out); rep.getRange(1, 1, 1, 6).setFontWeight('bold');
   try { FormApp.openById(props.getProperty('RES_FORM_ID')).setAcceptingResponses(false); } catch (e) {}
   Logger.log('residents assigned; report tab ' + tab);
+}
+function updateResidentFormDeadline() {
+  const f = FormApp.openById(PropertiesService.getScriptProperties().getProperty('RES_FORM_ID'));
+  const d = f.getDescription().replace(/DEADLINE: [^\n]*\./, 'DEADLINE: ' + RES_DEADLINE_TEXT + '.');
+  f.setDescription(d);
+  Logger.log(d);
 }
