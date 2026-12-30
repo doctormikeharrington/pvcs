@@ -561,7 +561,6 @@ const TEAM = [
   ['Samantha Reimer', 'reimer35@myumanitoba.ca'],
   ['Jennifer Ruzhynsky', 'jruzhynsky@hsc.mb.ca'],
   ['Tanya Sala', 'tsala@hsc.mb.ca'],
-  ['Jitender Sareen', 'JSareen@manitoba-physicians.ca'],
   ['Shauna Sawich', 'ssawich@hsc.mb.ca'],
   ['Devon Sylvestre', 'dsylvestre4@sbgh.mb.ca'],
   ['Melina Zylberman', 'mzylberman@manitoba-physicians.ca']
