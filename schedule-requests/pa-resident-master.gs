@@ -126,7 +126,7 @@ function migrate() {
 function reconcile() {
   const lid = PropertiesService.getScriptProperties().getProperty('PA_LEFTOVER_JAN_FEB_2027_SHEET_ID');
   const left = SpreadsheetApp.openById(lid).getSheetByName('Shifts').getDataRange().getValues();
-  const sh = shifts_(); const data = sh.getDataRange().getValues(); let n = 0;
+  const sh = shifts_(); const data = rows_(sh); let n = 0;
   for (let i = 1; i < left.length; i++) {
     if (String(left[i][2]).toUpperCase() !== 'CLAIMED') continue;
     const p = parseLabel_(String(left[i][1]), 2027); if (!p) continue;
@@ -145,6 +145,16 @@ function reconcile() {
 /* ---------- helpers ---------- */
 function master_() { return SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('MASTER_ID')); }
 function shifts_() { return master_().getSheetByName('Shifts'); }
+/** Every read of the Shifts tab goes through rows_: Sheets turns an appended "2026-12-20" into a real date,
+ *  and one Date in the list makes google.script.run return null (page stuck on "Loading…", 2026-12-31). */
+function rows_(sh) {
+  return sh.getDataRange().getValues().map(function (r) { if (r[C.DATE] instanceof Date) r[C.DATE] = iso_(r[C.DATE]); return r; });
+}
+/** Append a Shifts row with every cell kept as plain text, so the date is never converted. */
+function addShift_(sh, row) {
+  const n = sh.getLastRow() + 1; if (n > sh.getMaxRows()) sh.insertRowAfter(sh.getMaxRows());
+  sh.getRange(n, 1, 1, row.length).setNumberFormat('@').setValues([row]);
+}
 function parseISO_(s) { const p = String(s).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12); }
 function iso_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
 function at_(s) { return Utilities.parseDate(s, TZ, 'yyyy-MM-dd HH:mm'); }
@@ -184,14 +194,14 @@ function roster_() {
 function getState(group) {
   const pas = roster_().filter(function (p) { return p.group === 'PA'; }).map(function (p) { return { name: p.name, email: p.email }; });
   if (!group) return { pas: pas, shifts: [] };
-  const win = windowsNow_(); const data = shifts_().getDataRange().getValues(); const out = [];
+  const win = windowsNow_(); const data = rows_(shifts_()); const out = []; const today = iso_(new Date());
   for (let i = 1; i < data.length; i++) {
     const r = data[i];
-    if (r[C.STATUS] !== 'OPEN') continue;
+    if (r[C.STATUS] !== 'OPEN' || (r[C.DATE] && r[C.DATE] < today)) continue;   // past shifts are never claimable
     const w = win[r[C.ROUND]];
     if (!allowed_(w, group)) continue;
     if (group === 'Resident' && r[C.PAONLY] === 'Y') continue;
-    out.push({ id: r[C.ID], date: r[C.DATE], label: r[C.LABEL] + (r[C.NOTE] && r[C.NOTE].charAt(0) !== '(' ? ' — ' + r[C.NOTE] : ''),
+    out.push({ id: r[C.ID], date: r[C.DATE], label: r[C.LABEL] + (r[C.NOTE] && String(r[C.NOTE]).charAt(0) !== '(' ? ' — ' + r[C.NOTE] : ''),
                round: r[C.ROUND], closes: Utilities.formatDate(w.closes, TZ, "h:mm a 'on' EEE MMM d") });
   }
   out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.label < b.label ? -1 : 1); });
@@ -205,11 +215,12 @@ function claimShift(id, group, name, email) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false, msg: "That email address doesn't look right. Check it and try again.", state: getState(group) };
   const lock = LockService.getScriptLock(); lock.waitLock(15000);
   try {
-    const sh = shifts_(); const data = sh.getDataRange().getValues(); const win = windowsNow_();
+    const sh = shifts_(); const data = rows_(sh); const win = windowsNow_();
     for (let i = 1; i < data.length; i++) {
       const r = data[i];
       if (String(r[C.ID]) !== String(id)) continue;
       if (r[C.STATUS] !== 'OPEN') return { ok: false, msg: 'Sorry, that shift was just claimed by someone else.', state: getState(group) };
+      if (r[C.DATE] && r[C.DATE] < iso_(new Date())) return { ok: false, msg: 'That shift has already passed.', state: getState(group) };
       if (!allowed_(win[r[C.ROUND]], group)) return { ok: false, msg: 'That shift is not open to you right now.', state: getState(group) };
       if (group === 'Resident' && r[C.PAONLY] === 'Y') return { ok: false, msg: 'Weekday day shifts are for PAs only.', state: getState(group) };
       const clash = data.some(function (q) {
@@ -263,7 +274,11 @@ label{font-size:.85rem;color:#5a6675}.row{display:flex;justify-content:space-bet
 var G=null,PAS=[];
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function msg(t,ok){document.getElementById('msg').innerHTML=t?('<div class="msg '+(ok?'ok':'bad')+'">'+esc(t)+'</div>'):'';}
+function fail(){document.getElementById('list').innerHTML='<p class="empty">The shifts did not load. Please reload the page and try again.</p>';}
+function fillNames(){var n=document.getElementById('nm');if(G!=='PA'||!n||n.options.length>1)return;PAS.forEach(function(p){var o=document.createElement('option');o.textContent=p.name;n.appendChild(o);});}
 function render(st){
+  if(!st){fail();return;}
+  if(st.pas){PAS=st.pas;fillNames();}
   var el=document.getElementById('list');
   if(!st.shifts.length){el.innerHTML='<p class="empty">No shifts are open to you right now.</p>';return;}
   el.innerHTML=st.shifts.map(function(s){return '<div class="shift"><div class="row"><div><b>'+esc(s.label)+'</b><div class="cl">'+esc(s.round)+' &middot; claiming closes '+esc(s.closes)+'</div></div><button data-act="go" data-id="'+s.id+'">Claim</button></div></div>';}).join('');
@@ -276,7 +291,7 @@ function setGroup(g){
     document.getElementById('nm').addEventListener('change',function(){var p=PAS.filter(function(x){return x.name===nameVal();})[0];if(p&&!document.getElementById('em').value)document.getElementById('em').value=p.email;});}
   else w.innerHTML='<label>Your full name</label><input id="nm" placeholder="First and last name">';
   document.getElementById('me').style.display='block';msg('');document.getElementById('list').innerHTML='<p class="empty">Loading&hellip;</p>';
-  google.script.run.withSuccessHandler(render).getState(g);
+  google.script.run.withFailureHandler(fail).withSuccessHandler(function(st){if(G===g)render(st);}).getState(g);
 }
 document.querySelector('.who').addEventListener('click',function(ev){var b=ev.target.closest('button');if(b)setGroup(b.getAttribute('data-g'));});
 document.getElementById('list').addEventListener('click',function(ev){
@@ -284,9 +299,9 @@ document.getElementById('list').addEventListener('click',function(ev){
   var n=nameVal(),e=document.getElementById('em').value;
   if(!n||!e){msg('Enter your name and email above first.',false);return;}
   msg('Claiming…',true);
-  google.script.run.withSuccessHandler(function(r){msg(r.msg,r.ok);if(r.state)render(r.state);}).claimShift(Number(b.getAttribute('data-id')),G,n,e);
+  google.script.run.withFailureHandler(function(){msg('Something went wrong. Reload the page to check whether the shift is yours before trying again.',false);}).withSuccessHandler(function(r){if(!r){msg('Something went wrong. Reload the page to check whether the shift is yours before trying again.',false);return;}msg(r.msg,r.ok);if(r.state)render(r.state);}).claimShift(Number(b.getAttribute('data-id')),G,n,e);
 });
-google.script.run.withSuccessHandler(function(st){PAS=st.pas;}).getState(null);
+google.script.run.withSuccessHandler(function(st){if(st){PAS=st.pas;fillNames();}}).getState(null);
 </scr` + `ipt></body></html>`;
   return HtmlService.createHtmlOutput(html).setTitle('PVCS — Open Shifts').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
@@ -306,7 +321,7 @@ function onGiveAway(e) {
     else if (k.indexOf('Note') === 0) note = String(a[k]);
   });
   const p = parseLabel_(date + ' ' + which, null) || (/^\d{4}-\d{2}-\d{2}$/.test(date) ? { date: date, shift: /eve/i.test(which) ? 'Evening' : 'Day' } : null);
-  const sh = shifts_(); const data = sh.getDataRange().getValues(); let label = date + ' — ' + which; let done = false;
+  const sh = shifts_(); const data = rows_(sh); let label = date + ' — ' + which; let done = false;
   if (p) {
     label = label_(parseISO_(p.date), p.shift);
     for (let i = 1; i < data.length; i++) {
@@ -322,7 +337,7 @@ function onGiveAway(e) {
   if (!done) {
     const ids = data.slice(1).map(function (r) { return Number(r[C.ID]) || 0; });
     const d = p ? parseISO_(p.date) : null;
-    sh.appendRow([Math.max.apply(null, ids.concat([0])) + 1, p ? p.date : '', p ? p.shift : which, label, 'Give-aways', 'OPEN', '', '', '',
+    addShift_(sh, [Math.max.apply(null, ids.concat([0])) + 1, p ? p.date : '', p ? p.shift : which, label, 'Give-aways', 'OPEN', '', '', '',
                   d && paOnly_(d, p.shift) ? 'Y' : '', who, note]);
   }
   const emails = roster_().filter(function (x) { return x.group === 'PA'; }).map(function (x) { return x.email; });
@@ -363,7 +378,7 @@ function onRequestSubmit(e) {
  *  ranked choices first, then "any other" in date order), honours overall + per-pay-period caps,
  *  sets ASSIGNED/OPEN, and writes a "Report — <round>" tab. Responses by non-roster names are ignored. */
 function assignRound(round, responsesSheetId) {
-  const sh = shifts_(); const data = sh.getDataRange().getValues();
+  const sh = shifts_(); const data = rows_(sh);
   const resp = SpreadsheetApp.openById(responsesSheetId).getSheets()[0].getDataRange().getValues();
   const hdr = resp[0].map(String); const col = function (s) { return hdr.findIndex(function (h) { return h.indexOf(s) === 0; }); };
   const iName = col('Your name'), iMax = col('Maximum number of extra shifts'), iOther = col('Any other shifts');
@@ -416,7 +431,7 @@ function assignRound(round, responsesSheetId) {
 
 /* ---------- outputs ---------- */
 function openShiftList(round) {
-  const data = shifts_().getDataRange().getValues().slice(1).filter(function (r) { return r[C.ROUND] === round && r[C.STATUS] === 'OPEN'; });
+  const data = rows_(shifts_()).slice(1).filter(function (r) { return r[C.ROUND] === round && r[C.STATUS] === 'OPEN'; });
   const fmt = function (r) { return Utilities.formatDate(parseISO_(r[C.DATE]), TZ, 'EEE MMM d'); };
   const ev = data.filter(function (r) { return r[C.SHIFT] === 'Evening'; }).map(fmt);
   const dy = data.filter(function (r) { return r[C.SHIFT] === 'Day'; }).map(fmt);
@@ -424,7 +439,7 @@ function openShiftList(round) {
 }
 
 function exportWebsite() {
-  const data = shifts_().getDataRange().getValues().slice(1).filter(function (r) { return r[C.DATE] >= '2027-01-01'; });
+  const data = rows_(shifts_()).slice(1).filter(function (r) { return r[C.DATE] >= '2027-01-01'; });
   const web = {}; roster_().forEach(function (p) { web[p.name.toLowerCase()] = p.web; });
   const name = function (r) {
     if (r[C.STATUS] === 'OPEN' || r[C.STATUS] === 'OFFERED') return '<span style="color:#c53030;font-weight:700">OPEN</span>';
@@ -488,14 +503,14 @@ function syncPsychEvenings() {
       if (st !== 'OPEN' && who && who.toUpperCase() !== 'OPEN') covered[d] = who;
     }
   });
-  const sh = shifts_(); const data = sh.getDataRange().getValues();
+  const sh = shifts_(); const data = rows_(sh);
   const hasEve = {}; data.slice(1).forEach(function (r) { if (r[C.SHIFT] === 'Evening') hasEve[r[C.DATE]] = true; });
   let maxId = 0; data.slice(1).forEach(function (r) { maxId = Math.max(maxId, Number(r[C.ID]) || 0); });
   const added = [];
   Object.keys(covered).sort().forEach(function (d) {
     if (hasEve[d]) return;
     const dt = parseISO_(d);
-    sh.appendRow([String(++maxId), d, 'Evening', label_(dt, 'Evening'), SYNC_ROUND, 'OPEN', '', '', '', '', '', 'psychiatrist now scheduled']);
+    addShift_(sh, [String(++maxId), d, 'Evening', label_(dt, 'Evening'), SYNC_ROUND, 'OPEN', '', '', '', '', '', 'psychiatrist now scheduled']);
     added.push(label_(dt, 'Evening') + ' (psychiatrist: ' + covered[d] + ')');
   });
   if (added.length) {
@@ -521,7 +536,7 @@ const RES_DEADLINE_TEXT = '7:00 p.m., Wednesday, December 16, 2026';
 function resHours_(shift) { return shift === 'Day' ? '(0800–1700)' : '(1700–2200)'; }
 function resLabel_(iso, shift) { return Utilities.formatDate(parseISO_(iso), TZ, 'EEE MMM d') + ' — ' + shift + ' ' + resHours_(shift); }
 function residentOpen_() {
-  const data = shifts_().getDataRange().getValues(); const out = [];
+  const data = rows_(shifts_()); const out = [];
   for (let i = 1; i < data.length; i++) {
     const r = data[i];
     if (r[C.ROUND] === RES_ROUND && r[C.STATUS] === 'OPEN' && r[C.PAONLY] !== 'Y') out.push({ row: i, date: String(r[C.DATE]), shift: r[C.SHIFT] });
@@ -627,9 +642,39 @@ function assignResidents() {
   try { FormApp.openById(props.getProperty('RES_FORM_ID')).setAcceptingResponses(false); } catch (e) {}
   Logger.log('residents assigned; report tab ' + tab);
 }
+
 function updateResidentFormDeadline() {
   const f = FormApp.openById(PropertiesService.getScriptProperties().getProperty('RES_FORM_ID'));
   const d = f.getDescription().replace(/DEADLINE: [^\n]*\./, 'DEADLINE: ' + RES_DEADLINE_TEXT + '.');
   f.setDescription(d);
   Logger.log(d);
+}
+
+function applyResidentAssignments() {
+  const A = [["Sophie Gregoire-Mitha", "gregoi20@myumanitoba.ca", "2027-01-10", "Day"], ["Sophie Gregoire-Mitha", "gregoi20@myumanitoba.ca", "2027-01-23", "Day"], ["Sophie Gregoire-Mitha", "gregoi20@myumanitoba.ca", "2027-02-20", "Day"], ["Will Siemens", "siemensw@myumanitoba.ca", "2027-01-09", "Day"], ["Will Siemens", "siemensw@myumanitoba.ca", "2027-01-17", "Day"], ["Will Siemens", "siemensw@myumanitoba.ca", "2027-01-24", "Day"], ["Will Siemens", "siemensw@myumanitoba.ca", "2027-02-14", "Day"], ["Delanee Hawkins", "hawkin19@myumanitoba.ca", "2027-01-10", "Day"], ["Delanee Hawkins", "hawkin19@myumanitoba.ca", "2027-01-31", "Day"], ["Delanee Hawkins", "hawkin19@myumanitoba.ca", "2027-02-13", "Day"], ["Delanee Hawkins", "hawkin19@myumanitoba.ca", "2027-02-21", "Day"], ["Jules Perez", "perezj@myumanitoba.ca", "2027-01-16", "Day"], ["Jules Perez", "perezj@myumanitoba.ca", "2027-02-06", "Day"], ["Jules Perez", "perezj@myumanitoba.ca", "2027-02-20", "Day"], ["Pietro Cianflone", "cianflop@myumanitoba.ca", "2027-01-16", "Day"], ["Pietro Cianflone", "cianflop@myumanitoba.ca", "2027-01-30", "Day"], ["Pietro Cianflone", "cianflop@myumanitoba.ca", "2027-02-13", "Day"], ["Caitlin Wachal", "cwachal4@wrha.mb.ca", "2027-01-10", "Evening"], ["Caitlin Wachal", "cwachal4@wrha.mb.ca", "2027-02-07", "Day"], ["Caitlin Wachal", "cwachal4@wrha.mb.ca", "2027-02-21", "Day"]];
+  const sh = shifts_(); const data = rows_(sh); const used = {}; const miss = [];
+  A.forEach(function (a) {
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (used[i] || r[C.ROUND] !== RES_ROUND || r[C.STATUS] !== 'OPEN' || String(r[C.DATE]) !== a[2] || r[C.SHIFT] !== a[3]) continue;
+      sh.getRange(i + 1, C.STATUS + 1, 1, 3).setValues([['ASSIGNED', a[0], a[1]]]);
+      used[i] = 1; addResident_(a[0], a[1]); return;
+    }
+    miss.push(a.join(' '));
+  });
+  const ss = master_(); const tab = 'Report — Residents ' + RES_ROUND;
+  const old = ss.getSheetByName(tab); if (old) ss.deleteSheet(old);
+  const rep = ss.insertSheet(tab); const by = {};
+  A.forEach(function (a) { (by[a[0]] = by[a[0]] || []).push(resLabel_(a[2], a[3])); });
+  const out = [['Resident', 'Given', 'Shifts']];
+  Object.keys(by).forEach(function (n) { out.push([n, by[n].length, by[n].join('; ')]); });
+  rep.getRange(1, 1, out.length, 3).setValues(out); rep.getRange(1, 1, 1, 3).setFontWeight('bold');
+  try { FormApp.openById(PropertiesService.getScriptProperties().getProperty('RES_FORM_ID')).setAcceptingResponses(false); } catch (e) {}
+  Logger.log('assigned ' + (A.length - miss.length) + ' of ' + A.length + (miss.length ? '; NOT FOUND: ' + miss.join(', ') : ''));
+}
+
+function openJanFebNow() {
+  const w = master_().getSheetByName('Windows'); const v = w.getDataRange().getValues(); let n = 0;
+  for (let i = 1; i < v.length; i++) if (v[i][0] === 'Jan–Feb 2027' && String(v[i][3]).trim().toLowerCase() === 'none') { w.getRange(i + 1, 4).setValue('Both'); n++; }
+  Logger.log('windows changed: ' + n + ' | open now: ' + JSON.stringify(windowsNow_()));
 }
